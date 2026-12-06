@@ -1,0 +1,22 @@
+[
+  {
+    "task": "click-task-01-param-type-coercion-policy",
+    "mutation": "zero_return",
+    "mutant_killed": true
+  },
+  {
+    "task": "click-task-02-group-lifecycle-hook-ordering",
+    "mutation": "flip_boolean_true",
+    "mutant_killed": true
+  },
+  {
+    "task": "click-task-03-envvar-precedence-resolution",
+    "mutation": "zero_return",
+    "mutant_killed": true
+  },
+  {
+    "task": "click-task-05-shell-completion-candidate-filtering",
+    "mutation": "flip_boolean_true",
+    "mutant_killed": true
+  }
+]

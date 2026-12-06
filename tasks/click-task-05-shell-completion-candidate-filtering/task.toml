@@ -1,0 +1,20 @@
+version = "0.25.0"
+
+[metadata]
+name = "click-task-05-shell-completion-candidate-filtering"
+title = "Shell Completion Custom Item Sorting and Filtering Extensions"
+author = "Innova (Innovative Nova Star)"
+license = "BSD-3-Clause"
+repository = "https://github.com/pallets/click"
+base_commit = "08b803cf32ceb2ae6a772c62d5da42757a897d44"
+axis_id = "AXIS-05"
+language = "python"
+test_runner = "pytest"
+
+[environment]
+dockerfile = "environment/Dockerfile"
+workdir = "/workspace"
+
+[verifier]
+test_script = "tests/run_tests.sh"
+timeout_sec = 300

@@ -1,0 +1,48 @@
+diff --git a/tests/test_feature_structured_formatting.py b/tests/test_feature_structured_formatting.py
+new file mode 100644
+index 0000000..687f857
+--- /dev/null
++++ b/tests/test_feature_structured_formatting.py
+@@ -0,0 +1,42 @@
++from __future__ import annotations
++
++import click
++from click.formatting import HelpFormatter
++from click.testing import CliRunner
++
++
++def test_help_formatter_write_badge():
++    formatter = HelpFormatter(width=78)
++    formatter.write_badge("--experimental-feature", "EXPERIMENTAL")
++    formatter.write_badge("--standard-feature", None)
++
++    output = formatter.getvalue()
++    assert "--experimental-feature [EXPERIMENTAL]" in output
++    assert "--standard-feature\n" in output
++
++
++def test_help_formatter_grouped_section():
++    formatter = HelpFormatter(width=78)
++    with formatter.grouped_section("Commands", category="Advanced"):
++        formatter.write_text("Some advanced commands listed here.")
++
++    output = formatter.getvalue()
++    assert "Commands [Advanced]:" in output
++    assert "Some advanced commands listed here." in output
++
++
++def test_cli_runner_structured_help():
++    @click.group()
++    def cli():
++        """Main CLI application."""
++        pass
++
++    @cli.command()
++    def normal():
++        """Normal command."""
++        pass
++
++    runner = CliRunner()
++    result = runner.invoke(cli, ["--help"])
++    assert result.exit_code == 0
++    assert "Usage:" in result.output

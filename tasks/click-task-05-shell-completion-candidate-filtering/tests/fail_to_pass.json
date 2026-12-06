@@ -1,0 +1,5 @@
+[
+  "tests/test_feature_completion_filtering.py::test_completion_item_metadata",
+  "tests/test_feature_completion_filtering.py::test_filter_completions_sorting",
+  "tests/test_feature_completion_filtering.py::test_filter_completions_case_sensitivity"
+]

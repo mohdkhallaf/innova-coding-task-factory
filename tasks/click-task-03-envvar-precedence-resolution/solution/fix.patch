@@ -1,0 +1,63 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index c3efc74..d719c89 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -1367,7 +1367,7 @@ class Command:
+         :param info_name: the info name for this invocation.  Generally this
+                           is the most descriptive name for the script or
+                           command.  For the toplevel script it's usually
+-                          the name of the script, for commands below it's
++                          the name of the script, for commands below that it's
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
+@@ -2879,18 +2879,14 @@ class Parameter(ABC):
+ 
+         if isinstance(self.envvar, str):
+             rv = os.environ.get(self.envvar)
+-
+             if rv:
+                 return rv
+         else:
+             for envvar in self.envvar:
+                 rv = os.environ.get(envvar)
+-
+                 # Return the first non-empty value of the list of environment variables.
+                 if rv:
+                     return rv
+-                # Else, absence of value is interpreted as an environment variable that
+-                # is not set, so proceed to the next one.
+ 
+         return None
+ 
+@@ -3744,11 +3740,25 @@ class Option(Parameter):
+             return rv
+ 
+         if self.allow_from_autoenv and ctx.auto_envvar_prefix is not None and self.name:
+-            envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+-            rv = os.environ.get(envvar)
+-
+-            if rv:
+-                return rv
++            # Support hierarchical scoping or standard prefix lookup
++            prefixes = []
++            cur_ctx: Context | None = ctx
++            while cur_ctx is not None:
++                if cur_ctx.auto_envvar_prefix is not None:
++                    prefixes.insert(0, cur_ctx.auto_envvar_prefix)
++                cur_ctx = cur_ctx.parent
++
++            # Try compound hierarchical prefixes first, then single prefix
++            candidate_vars = []
++            if prefixes:
++                compound = "_".join(prefixes)
++                candidate_vars.append(f"{compound}_{self.name.upper()}")
++            candidate_vars.append(f"{ctx.auto_envvar_prefix}_{self.name.upper()}")
++
++            for envvar in candidate_vars:
++                rv = os.environ.get(envvar)
++                if rv:
++                    return rv
+ 
+         return None
+ 

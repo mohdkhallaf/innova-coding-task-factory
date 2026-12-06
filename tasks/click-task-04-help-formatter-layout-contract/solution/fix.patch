@@ -1,0 +1,48 @@
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index b9f86b7..1e342e3 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -3,6 +3,7 @@ from __future__ import annotations
+ import collections.abc as cabc
+ from contextlib import contextmanager
+ from gettext import gettext as _
++from typing import Any
+ 
+ from ._compat import term_len
+ from .parser import _split_opt
+@@ -235,6 +236,14 @@ class HelpFormatter:
+         )
+         self.write("\n")
+ 
++    def write_badge(self, text: str, badge: str | None = None) -> None:
++        """Writes a line with an optional metadata badge."""
++        indent = " " * self.current_indent
++        if badge:
++            self.write(f"{indent}{text} [{badge}]\n")
++        else:
++            self.write(f"{indent}{text}\n")
++
+     def write_dl(
+         self,
+         rows: cabc.Iterable[tuple[str, str]],
+@@ -294,6 +303,20 @@ class HelpFormatter:
+         finally:
+             self.dedent()
+ 
++    @contextmanager
++    def grouped_section(self, name: str, category: str | None = None) -> cabc.Generator[None]:
++        """A context manager that writes a structured section heading with an
++        optional category badge or sub-label.
++        """
++        self.write_paragraph()
++        heading = f"{name} [{category}]" if category else name
++        self.write_heading(heading)
++        self.indent()
++        try:
++            yield
++        finally:
++            self.dedent()
++
+     @contextmanager
+     def indentation(self) -> cabc.Generator[None]:
+         """A context manager that increases the indentation."""

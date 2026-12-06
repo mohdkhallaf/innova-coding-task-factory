@@ -1,0 +1,7 @@
+[
+  "tests/test_feature_paramtype_pipe.py::test_param_type_pipe_transformer",
+  "tests/test_feature_paramtype_pipe.py::test_param_type_pipe_validator",
+  "tests/test_feature_paramtype_pipe.py::test_param_type_pipe_chaining",
+  "tests/test_feature_paramtype_pipe.py::test_explicit_transformer_helper",
+  "tests/test_feature_paramtype_pipe.py::test_click_command_integration"
+]

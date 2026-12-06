@@ -1,0 +1,204 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index c3efc74..56bb800 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -359,6 +359,7 @@ class Context:
+     auto_envvar_prefix: str | None
+     color: bool | None
+     show_default: bool | None
++    propagate_state: bool
+     _close_callbacks: list[t.Callable[[], t.Any]]
+     _depth: int
+     _parameter_source: dict[str, ParameterSource]
+@@ -383,6 +384,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        propagate_state: bool | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -410,6 +412,13 @@ class Context:
+         self.obj = obj
+         self._meta = getattr(parent, "meta", {})
+ 
++        if propagate_state is None and parent is not None:
++            propagate_state = getattr(parent, "propagate_state", False)
++        elif propagate_state is None and isinstance(command, Group):
++            propagate_state = getattr(command, "propagate_state", False)
++
++        self.propagate_state = bool(propagate_state)
++
+         #: A dictionary (-like object) with defaults for parameters.
+         if (
+             default_map is None
+@@ -494,7 +503,7 @@ class Context:
+         self.token_normalize_func = token_normalize_func
+ 
+         #: Indicates if resilient parsing is enabled.  In that case Click
+-        #: will do its best to not cause any failures and default values
++        /// will do its best to not cause any failures and default values
+         #: will be ignored. Useful for completion.
+         self.resilient_parsing = resilient_parsing
+ 
+@@ -871,7 +880,12 @@ class Context:
+ 
+         :meta private:
+         """
+-        return type(self)(command, info_name=command.name, parent=self)
++        ctx = type(self)(command, info_name=command.name, parent=self)
++        if self.propagate_state:
++            ctx.obj = self.obj
++            ctx.meta.update(self.meta)
++            ctx.propagate_state = True
++        return ctx
+ 
+     @t.overload
+     def invoke(
+@@ -1367,7 +1381,7 @@ class Command:
+         :param info_name: the info name for this invocation.  Generally this
+                           is the most descriptive name for the script or
+                           command.  For the toplevel script it's usually
+-                          the name of the script, for commands below it's
++                          the name of the script, for commands below that it's
+                           the name of the command.
+         :param args: the arguments to parse as list of strings.
+         :param parent: the parent context if available.
+@@ -1748,7 +1762,10 @@ class Group(Command):
+     invoke_without_command: bool
+     subcommand_metavar: str
+     chain: bool
++    propagate_state: bool
+     _result_callback: t.Callable[..., t.Any] | None
++    _before_invocation: t.Callable[..., t.Any] | None
++    _after_invocation: t.Callable[..., t.Any] | None
+ 
+     def __init__(
+         self,
+@@ -1761,6 +1778,9 @@ class Group(Command):
+         subcommand_metavar: str | None = None,
+         chain: bool = False,
+         result_callback: t.Callable[..., t.Any] | None = None,
++        propagate_state: bool = False,
++        before_invocation: t.Callable[..., t.Any] | None = None,
++        after_invocation: t.Callable[..., t.Any] | None = None,
+         **kwargs: t.Any,
+     ) -> None:
+         super().__init__(name, **kwargs)
+@@ -1778,6 +1798,9 @@ class Group(Command):
+ 
+         self.no_args_is_help = no_args_is_help
+         self.invoke_without_command = invoke_without_command
++        self.propagate_state = propagate_state
++        self._before_invocation = before_invocation
++        self._after_invocation = after_invocation
+ 
+         if subcommand_metavar is None:
+             # When the group can run without a subcommand, the leading command
+@@ -1934,6 +1957,47 @@ class Group(Command):
+ 
+         return decorator
+ 
++    def before_invocation(self, f: F) -> F:
++        """Decorator that adds a pre-invocation hook to the group."""
++        old_callback = self._before_invocation
++
++        if old_callback is None:
++            self._before_invocation = f
++            return f
++
++        def function(ctx: Context, /, *args: t.Any, **kwargs: t.Any) -> t.Any:
++            old_callback(ctx, *args, **kwargs)
++            return f(ctx, *args, **kwargs)
++
++        self._before_invocation = rv = update_wrapper(t.cast(F, function), f)
++        return rv  # type: ignore[return-value]
++
++    def after_invocation(self, f: F) -> F:
++        """Decorator that adds a post-invocation hook to the group."""
++        old_callback = self._after_invocation
++
++        if old_callback is None:
++            self._after_invocation = f
++            return f
++
++        def function(value: t.Any, ctx: Context, /, *args: t.Any, **kwargs: t.Any) -> t.Any:
++            inner = old_callback(value, ctx, *args, **kwargs)
++            return f(inner, ctx, *args, **kwargs)
++
++        self._after_invocation = rv = update_wrapper(t.cast(F, function), f)
++        return rv  # type: ignore[return-value]
++
++    def before_invoke(self, ctx: Context) -> None:
++        """Invoked before the group's command callback or subcommands run."""
++        if self._before_invocation is not None:
++            ctx.invoke(self._before_invocation)
++
++    def after_invoke(self, ctx: Context, rv: t.Any) -> t.Any:
++        """Invoked after the group's command or subcommand execution finishes."""
++        if self._after_invocation is not None:
++            return ctx.invoke(self._after_invocation, rv)
++        return rv
++
+     def result_callback(self, replace: bool = False) -> t.Callable[[F], F]:
+         """Adds a result callback to the command.  By default if a
+         result callback is already registered this will chain them but
+@@ -1957,9 +2021,6 @@ class Group(Command):
+         :param replace: if set to `True` an already existing result
+                         callback will be removed.
+ 
+-        .. versionchanged:: 8.0
+-            Renamed from ``resultcallback``.
+-
+         .. versionadded:: 3.0
+         """
+ 
+@@ -2042,6 +2103,7 @@ class Group(Command):
+ 
+     def invoke(self, ctx: Context) -> t.Any:
+         def _process_result(value: t.Any) -> t.Any:
++            value = self.after_invoke(ctx, value)
+             if self._result_callback is not None:
+                 value = ctx.invoke(self._result_callback, value, **ctx.params)
+             return value
+@@ -2052,7 +2114,9 @@ class Group(Command):
+                 # invoked with the group return value for regular
+                 # groups, or an empty list for chained groups.
+                 with ctx:
+-                    rv = super().invoke(ctx)
++                    super().invoke(ctx)
++                    self.before_invoke(ctx)
++                    rv = super().invoke(ctx) if self.callback is not None else None
+                     return _process_result([] if self.chain else rv)
+             ctx.fail(_("Missing command."))
+ 
+@@ -2072,9 +2136,11 @@ class Group(Command):
+                 assert cmd is not None
+                 ctx.invoked_subcommand = cmd_name
+                 super().invoke(ctx)
++                self.before_invoke(ctx)
+                 sub_ctx = cmd.make_context(cmd_name, args, parent=ctx)
+                 with sub_ctx:
+-                    return _process_result(sub_ctx.command.invoke(sub_ctx))
++                    sub_rv = sub_ctx.command.invoke(sub_ctx)
++                    return _process_result(sub_rv)
+ 
+         # In chain mode we create the contexts step by step, but after the
+         # base command has been invoked.  Because at that point we do not
+@@ -2084,6 +2150,7 @@ class Group(Command):
+         with ctx:
+             ctx.invoked_subcommand = "*" if args else None
+             super().invoke(ctx)
++            self.before_invoke(ctx)
+ 
+             # Otherwise we make every single context and invoke them in a
+             # chain.  In that case the return value to the result processor
+@@ -3304,7 +3371,7 @@ class Option(Parameter):
+     def _resolve_lazy_default(self, value: t.Any) -> t.Any:
+         """Apply lazy auto-derivations to a default-style value.
+ 
+-        Shared between :meth:`get_default` (the runtime path) and :meth:`to_info_dict`
++        Shared between :meth:`get_default` (the runtime path) and :attr:`to_info_dict`
+         (the introspection path) so the two views cannot drift apart. Callables are
+         *not* invoked here: that is :meth:`get_default`'s responsibility. Rules:
+ 

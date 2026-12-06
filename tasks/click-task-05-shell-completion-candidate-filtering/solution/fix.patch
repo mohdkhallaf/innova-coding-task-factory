@@ -1,0 +1,85 @@
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 9cf2314..28d5cb3 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -78,23 +78,29 @@ class CompletionItem(t.Generic[_ValueT_co]):
+     :param type: Tells the shell script to provide special completion
+         support for the type. Click uses ``"dir"`` and ``"file"``.
+     :param help: String shown next to the value if supported.
++    :param priority: Sorting priority for completions.
++    :param match_case: Whether matching against incomplete is case sensitive.
+     :param kwargs: Arbitrary metadata. The built-in implementations
+         don't use this, but custom type completions paired with custom
+         shell support could use it.
+     """
+ 
+-    __slots__ = ("value", "type", "help", "_info")
++    __slots__ = ("value", "type", "help", "priority", "match_case", "_info")
+ 
+     def __init__(
+         self,
+         value: _ValueT_co,
+         type: str = "plain",
+         help: str | None = None,
++        priority: int = 0,
++        match_case: bool | None = None,
+         **kwargs: t.Any,
+     ) -> None:
+         self.value: _ValueT_co = value
+         self.type: str = type
+         self.help: str | None = help
++        self.priority: int = priority
++        self.match_case: bool | None = match_case
+         self._info = kwargs
+ 
+     def __getattr__(self, name: str) -> t.Any:
+@@ -364,6 +370,34 @@ class ShellComplete:
+         obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+         return obj.shell_complete(ctx, incomplete)
+ 
++    def filter_completions(
++        self, completions: list[CompletionItem[str]], incomplete: str
++    ) -> list[CompletionItem[str]]:
++        """Filter and sort completion items based on the incomplete string
++        and item metadata such as priority.
++
++        :param completions: List of completion items.
++        :param incomplete: Incomplete string being completed.
++        """
++        filtered = []
++        for item in completions:
++            if incomplete:
++                match_case = item.match_case
++                if match_case is None:
++                    match_case = True  # Default case sensitivity
++                val = item.value
++                inc = incomplete
++                if not match_case:
++                    val = val.lower()
++                    inc = inc.lower()
++                if not val.startswith(inc):
++                    continue
++            filtered.append(item)
++
++        # Sort by priority descending while preserving relative order
++        filtered.sort(key=lambda x: x.priority, reverse=True)
++        return filtered
++
+     def format_completion(self, item: CompletionItem[str]) -> str:
+         """Format a completion item into the form recognized by the
+         shell script. This must be implemented by subclasses.
+@@ -376,11 +410,12 @@ class ShellComplete:
+         """Produce the completion data to send back to the shell.
+ 
+         By default this calls :meth:`get_completion_args`, gets the
+-        completions, then calls :meth:`format_completion` for each
+-        completion.
++        completions, filters/sorts them, then calls :meth:`format_completion`
++        for each completion.
+         """
+         args, incomplete = self.get_completion_args()
+         completions = self.get_completions(args, incomplete)
++        completions = self.filter_completions(completions, incomplete)
+         out = [self.format_completion(item) for item in completions]
+         return "\n".join(out)
+ 

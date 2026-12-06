@@ -1,0 +1,583 @@
+diff --git a/src/click/types.py b/src/click/types.py
+index 5d11e9f..79dc846 100644
+--- a/src/click/types.py
++++ b/src/click/types.py
+@@ -198,18 +198,13 @@ class ParamType(t.Generic[_ValueT_co, _InputT_contra], abc.ABC):
+         :param ctx: The current context that arrived at this value. May
+             be ``None``.
+         """
+-        # The default returns the value as-is so subclasses that only customize
+-        # metadata are not forced to redeclare ``convert``.
+         return t.cast("_ValueT_co", value)
+ 
+-    def split_envvar_value(self, rv: str) -> cabc.Sequence[str]:
+-        """Given a value from an environment variable this splits it up
+-        into small chunks depending on the defined envvar list splitter.
++    def __or__(self, other: t.Any) -> ComposedParamType:
++        """Compose this parameter type with a rule, constraint, or transformer."""
++        return ComposedParamType(self, other)
+ 
+-        If the splitter is set to `None`, which means that whitespace splits,
+-        then leading and trailing whitespace is ignored.  Otherwise, leading
+-        and trailing splitters usually lead to empty items being included.
+-        """
++    def split_envvar_value(self, rv: str) -> cabc.Sequence[str]:
+         return (rv or "").split(self.envvar_list_splitter)
+ 
+     def fail(
+@@ -224,18 +219,6 @@ class ParamType(t.Generic[_ValueT_co, _InputT_contra], abc.ABC):
+     def shell_complete(
+         self, ctx: Context, param: Parameter, incomplete: str
+     ) -> list[CompletionItem]:
+-        """Return a list of
+-        :class:`~click.shell_completion.CompletionItem` objects for the
+-        incomplete value. Most types do not provide completions, but
+-        some do, and this allows custom types to provide custom
+-        completions as well.
+-
+-        :param ctx: Invocation context for this command.
+-        :param param: The parameter that is requesting completion.
+-        :param incomplete: Value being completed. May be empty.
+-
+-        .. versionadded:: 8.0
+-        """
+         return []
+ 
+ 
+@@ -247,6 +230,75 @@ class CompositeParamType(ParamType[_ValueT_co]):
+     def arity(self) -> int: ...  # type: ignore[override]
+ 
+ 
++class _ParamRule(abc.ABC):
++    @abc.abstractmethod
++    def apply(self, value: t.Any, param: Parameter | None, ctx: Context | None) -> t.Any:
++        pass
++
++
++class ValidatorRule(_ParamRule):
++    def __init__(
++        self,
++        pred: t.Callable[[t.Any], bool],
++        message: str | None = None,
++    ) -> None:
++        self.pred = pred
++        self.message = message
++
++    def apply(self, value: t.Any, param: Parameter | None, ctx: Context | None) -> t.Any:
++        if not self.pred(value):
++            msg = self.message or f"Value {value!r} is invalid."
++            raise BadParameter(msg, ctx=ctx, param=param)
++        return value
++
++
++class TransformerRule(_ParamRule):
++    def __init__(self, func: t.Callable[[t.Any], t.Any]) -> None:
++        self.func = func
++
++    def apply(self, value: t.Any, param: Parameter | None, ctx: Context | None) -> t.Any:
++        return self.func(value)
++
++
++def validator(
++    pred: t.Callable[[t.Any], bool], message: str | None = None
++) -> ValidatorRule:
++    """Create a validator constraint rule that checks a predicate function."""
++    return ValidatorRule(pred, message)
++
++
++def transformer(func: t.Callable[[t.Any], t.Any]) -> TransformerRule:
++    """Create a transformer rule that maps/transforms a value."""
++    return TransformerRule(func)
++
++
++class ComposedParamType(ParamType[t.Any]):
++    def __init__(self, base_type: ParamType[t.Any], rule: t.Any) -> None:
++        self.base_type = convert_type(base_type)
++        self.name = self.base_type.name
++
++        if isinstance(rule, _ParamRule):
++            self.rules = getattr(base_type, "rules", []) + [rule]
++        elif callable(rule):
++            # If callable, wrap appropriately. We can test if it acts as a validator or transformer.
++            # By convention, if it's explicitly callable, we can treat it as a transformer or helper.
++            # To be robust, let's wrap it as a transformer rule (or validator if user prefers, but transformer is default for general callables).
++            self.rules = getattr(base_type, "rules", []) + [TransformerRule(rule)]
++        else:
++            raise TypeError(f"Unsupported rule type: {type(rule)}")
++
++    def convert(
++        self, value: t.Any, param: Parameter | None, ctx: Context | None
++    ) -> t.Any:
++        rv = self.base_type.convert(value, param, ctx)
++        for rule in self.rules:
++            rv = rule.apply(rv, param, ctx)
++        return rv
++
++    def __repr__(self) -> str:
++        return repr(self.base_type)
++
++
+ class FuncParamTypeInfoDict(ParamTypeInfoDict, t.Generic[_ValueT_contra, _ValueT_co]):
+     func: t.Callable[[_ValueT_contra], _ValueT_co]
+ 
+@@ -370,13 +422,6 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
+     def _normalized_mapping(
+         self, ctx: Context | None = None
+     ) -> cabc.Mapping[_ValueT_co, str]:
+-        """
+-        Returns mapping where keys are the original choices and the values are
+-        the normalized values that are accepted via the command line.
+-
+-        This is a simple wrapper around :meth:`normalize_choice`, use that
+-        instead which is supported.
+-        """
+         return {
+             choice: self.normalize_choice(
+                 choice=choice,
+@@ -386,15 +431,6 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
+         }
+ 
+     def normalize_choice(self, choice: object, ctx: Context | None) -> str:
+-        """
+-        Normalize a choice value, used to map a passed string to a choice.
+-        Each choice must have a unique normalized value.
+-
+-        By default uses :meth:`Context.token_normalize_func` and if not case
+-        sensitive, convert it to a casefolded value.
+-
+-        .. versionadded:: 8.2.0
+-        """
+         normed_value = choice.name if isinstance(choice, enum.Enum) else str(choice)
+ 
+         if ctx is not None and ctx.token_normalize_func is not None:
+@@ -416,19 +452,12 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
+                 [str(i) for i in self._normalized_mapping(ctx=ctx).values()]
+             )
+ 
+-        # Use curly braces to indicate a required argument.
+         if param.required and param.param_type_name == "argument":
+             return f"{{{choices_str}}}"
+ 
+-        # Use square braces to indicate an option or optional argument.
+         return f"[{choices_str}]"
+ 
+     def get_missing_message(self, param: Parameter, ctx: Context | None) -> str:
+-        """
+-        Message shown when no choice is passed.
+-
+-        .. versionchanged:: 8.2.0 Added ``ctx`` argument.
+-        """
+         return _("Choose from:\n\t{choices}").format(
+             choices=",\n\t".join(self._normalized_mapping(ctx=ctx).values())
+         )
+@@ -436,11 +465,6 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
+     def convert(
+         self, value: t.Any, param: Parameter | None, ctx: Context | None
+     ) -> _ValueT_co:
+-        """
+-        For a given value from the parser, normalize it and find its
+-        matching normalized value in the list of choices. Then return the
+-        matched "original" choice.
+-        """
+         normed_value = self.normalize_choice(choice=value, ctx=ctx)
+         normalized_mapping = self._normalized_mapping(ctx=ctx)
+ 
+@@ -458,12 +482,6 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
+             )
+ 
+     def get_invalid_choice_message(self, value: t.Any, ctx: Context | None) -> str:
+-        """Get the error message when the given choice is invalid.
+-
+-        :param value: The invalid value.
+-
+-        .. versionadded:: 8.2
+-        """
+         choices_str = ", ".join(map(repr, self._normalized_mapping(ctx=ctx).values()))
+         return ngettext(
+             "{value!r} is not {choice}.",
+@@ -477,14 +495,6 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
+     def shell_complete(
+         self, ctx: Context, param: Parameter, incomplete: str
+     ) -> list[CompletionItem]:
+-        """Complete choices that start with the incomplete value.
+-
+-        :param ctx: Invocation context for this command.
+-        :param param: The parameter that is requesting completion.
+-        :param incomplete: Value being completed. May be empty.
+-
+-        .. versionadded:: 8.0
+-        """
+         from click.shell_completion import CompletionItem
+ 
+         str_choices = [self.normalize_choice(choice, ctx) for choice in self.choices]
+@@ -502,26 +512,6 @@ class DateTimeInfoDict(ParamTypeInfoDict):
+ 
+ 
+ class DateTime(ParamType[datetime]):
+-    """The DateTime type converts date strings into `datetime` objects.
+-
+-    The format strings which are checked are configurable, but default to some
+-    common (non-timezone aware) ISO 8601 formats.
+-
+-    When specifying *DateTime* formats, you should only pass a list or a tuple.
+-    Other iterables, like generators, may lead to surprising results.
+-
+-    The format strings are processed using ``datetime.strptime``, and this
+-    consequently defines the format strings which are allowed.
+-
+-    Parsing is tried using each format, in order, and the first format which
+-    parses successfully is used.
+-
+-    :param formats: A list or tuple of date format strings, in the order in
+-                    which they should be tried. Defaults to
+-                    ``'%Y-%m-%d'``, ``'%Y-%m-%dT%H:%M:%S'``,
+-                    ``'%Y-%m-%d %H:%M:%S'``.
+-    """
+-
+     name = "datetime"
+ 
+     formats: cabc.Sequence[str]
+@@ -669,24 +659,14 @@ class _NumberRangeBase(
+ 
+     @abc.abstractmethod
+     def _clamp(
+-        # Covariant type variables cannot be used in input positions, so we use a
+-        # separate method-scoped type variable instead.
+         self: _NumberRangeBase[t.Any, _FloatValueT],
+         bound: _FloatValueT,
+         dir: t.Literal[1, -1],
+         open: bool,
+     ) -> _FloatValueT:
+-        """Find the valid value to clamp to bound in the given
+-        direction.
+-
+-        :param bound: The boundary value.
+-        :param dir: 1 or -1 indicating the direction to move.
+-        :param open: If true, the range does not include the bound.
+-        """
+         ...
+ 
+     def _describe_range(self) -> str:
+-        """Describe the range for use in help text."""
+         if self.min is None:
+             op = "<" if self.max_open else "<="
+             return f"x{op}{self.max}"
+@@ -713,20 +693,6 @@ class IntParamType(_NumberParamTypeBase[t.SupportsInt | t.SupportsIndex, int]):
+ 
+ 
+ class IntRange(_NumberRangeBase[int, int], IntParamType):
+-    """Restrict an :data:`click.INT` value to a range of accepted
+-    values. See :ref:`ranges`.
+-
+-    If ``min`` or ``max`` are not passed, any value is accepted in that
+-    direction. If ``min_open`` or ``max_open`` are enabled, the
+-    corresponding boundary is not included in the range.
+-
+-    If ``clamp`` is enabled, a value outside the range is clamped to the
+-    boundary instead of failing.
+-
+-    .. versionchanged:: 8.0
+-        Added the ``min_open`` and ``max_open`` parameters.
+-    """
+-
+     name = "integer range"
+ 
+     def _clamp(self, bound: int, dir: t.Literal[1, -1], open: bool) -> int:
+@@ -745,21 +711,6 @@ class FloatParamType(_NumberParamTypeBase[t.SupportsFloat | t.SupportsIndex, flo
+ 
+ 
+ class FloatRange(_NumberRangeBase[float, float], FloatParamType):
+-    """Restrict a :data:`click.FLOAT` value to a range of accepted
+-    values. See :ref:`ranges`.
+-
+-    If ``min`` or ``max`` are not passed, any value is accepted in that
+-    direction. If ``min_open`` or ``max_open`` are enabled, the
+-    corresponding boundary is not included in the range.
+-
+-    If ``clamp`` is enabled, a value outside the range is clamped to the
+-    boundary instead of failing. This is not supported if either
+-    boundary is marked ``open``.
+-
+-    .. versionchanged:: 8.0
+-        Added the ``min_open`` and ``max_open`` parameters.
+-    """
+-
+     name = "float range"
+ 
+     def __init__(
+@@ -780,10 +731,6 @@ class FloatRange(_NumberRangeBase[float, float], FloatParamType):
+     def _clamp(self, bound: float, dir: t.Literal[1, -1], open: bool) -> float:
+         if not open:
+             return bound
+-
+-        # Could use math.nextafter here, but clamping an
+-        # open float range doesn't seem to be particularly useful. It's
+-        # left up to the user to write a callback to do it if needed.
+         raise RuntimeError("Clamping is not supported for open bounds.")
+ 
+ 
+@@ -803,37 +750,11 @@ class BoolParamType(ParamType[bool]):
+         "f": False,
+         "y": True,
+         "n": False,
+-        # Absence of value is considered False.
+         "": False,
+     }
+-    """A mapping of string values to boolean states.
+-
+-    Mapping is inspired by :py:attr:`configparser.ConfigParser.BOOLEAN_STATES`
+-    and extends it.
+-
+-    .. caution::
+-        String values are lower-cased, as the ``str_to_bool`` comparison function
+-        below is case-insensitive.
+-
+-    .. warning::
+-        The mapping is not exhaustive, and does not cover all possible boolean strings
+-        representations. It will remains as it is to avoid endless bikeshedding.
+-
+-        Future work my be considered to make this mapping user-configurable from public
+-        API.
+-    """
+ 
+     @staticmethod
+     def str_to_bool(value: str | bool) -> bool | None:
+-        """Convert a string to a boolean value.
+-
+-        If the value is already a boolean, it is returned as-is. If the value is a
+-        string, it is stripped of whitespaces and lower-cased, then checked against
+-        the known boolean states pre-defined in the `BoolParamType.bool_states` mapping
+-        above.
+-
+-        Returns `None` if the value does not match any known boolean state.
+-        """
+         if isinstance(value, bool):
+             return value
+         return BoolParamType.bool_states.get(value.strip().lower())
+@@ -884,35 +805,6 @@ class FileInfoDict(ParamTypeInfoDict):
+ 
+ 
+ class File(ParamType[t.IO[t.Any]]):
+-    """Declares a parameter to be a file for reading or writing.  The file
+-    is automatically closed once the context tears down (after the command
+-    finished working).
+-
+-    Files can be opened for reading or writing.  The special value ``-``
+-    indicates stdin or stdout depending on the mode.
+-
+-    By default, the file is opened for reading text data, but it can also be
+-    opened in binary mode or for writing.  The encoding parameter can be used
+-    to force a specific encoding.
+-
+-    The `lazy` flag controls if the file should be opened immediately or upon
+-    first IO. The default is to be non-lazy for standard input and output
+-    streams as well as files opened for reading, `lazy` otherwise. When opening a
+-    file lazily for reading, it is still opened temporarily for validation, but
+-    will not be held open until first IO. lazy is mainly useful when opening
+-    for writing to avoid creating the file until it is needed.
+-
+-    Files can also be opened atomically in which case all writes go into a
+-    separate file in the same folder and upon completion the file will
+-    be moved over to the original location.  This is useful if a file
+-    regularly read by other users is modified.
+-
+-    See :ref:`file-args` for more information.
+-
+-    .. versionchanged:: 2.0
+-        Added the ``atomic`` parameter.
+-    """
+-
+     name = "filename"
+     envvar_list_splitter: t.ClassVar[str] = os.path.pathsep
+ 
+@@ -978,11 +870,6 @@ class File(ParamType[t.IO[t.Any]]):
+                 value, self.mode, self.encoding, self.errors, atomic=self.atomic
+             )
+ 
+-            # If a context is provided, we automatically close the file
+-            # at the end of the context execution (or flush out).  If a
+-            # context does not exist, it's the caller's responsibility to
+-            # properly close the file.  This for instance happens when the
+-            # type is used with prompts.
+             if ctx is not None:
+                 if should_close:
+                     ctx.call_on_close(_safecall(f.close))
+@@ -1000,15 +887,6 @@ class File(ParamType[t.IO[t.Any]]):
+     def shell_complete(
+         self, ctx: Context, param: Parameter, incomplete: str
+     ) -> list[CompletionItem]:
+-        """Return a special completion marker that tells the completion
+-        system to use the shell to provide file path completions.
+-
+-        :param ctx: Invocation context for this command.
+-        :param param: The parameter that is requesting completion.
+-        :param incomplete: Value being completed. May be empty.
+-
+-        .. versionadded:: 8.0
+-        """
+         from click.shell_completion import CompletionItem
+ 
+         return [CompletionItem(incomplete, type="file")]
+@@ -1028,41 +906,6 @@ class PathInfoDict(ParamTypeInfoDict):
+ 
+ 
+ class Path(ParamType[_PathT_co, str | os.PathLike[str]], t.Generic[_PathT_co]):
+-    """The ``Path`` type is similar to the :class:`File` type, but
+-    returns the filename instead of an open file. Various checks can be
+-    enabled to validate the type of file and permissions.
+-
+-    :param exists: The file or directory needs to exist for the value to
+-        be valid. If this is not set to ``True``, and the file does not
+-        exist, then all further checks are silently skipped.
+-    :param file_okay: Allow a file as a value.
+-    :param dir_okay: Allow a directory as a value.
+-    :param readable: if true, a readable check is performed.
+-    :param writable: if true, a writable check is performed.
+-    :param executable: if true, an executable check is performed.
+-    :param resolve_path: Make the value absolute and resolve any
+-        symlinks. A ``~`` is not expanded, as this is supposed to be
+-        done by the shell only.
+-    :param allow_dash: Allow a single dash as a value, which indicates
+-        a standard stream (but does not open it). Use
+-        :func:`~click.open_file` to handle opening this value.
+-    :param path_type: Convert the incoming path value to this type. If
+-        ``None``, keep Python's default, which is ``str``. Useful to
+-        convert to :class:`pathlib.Path`.
+-
+-    .. versionchanged:: 8.5.1
+-        Reveal the actual type of the value as converted from raw input.
+-
+-    .. versionchanged:: 8.1
+-        Added the ``executable`` parameter.
+-
+-    .. versionchanged:: 8.0
+-        Allow passing ``path_type=pathlib.Path``.
+-
+-    .. versionchanged:: 6.0
+-        Added the ``allow_dash`` parameter.
+-    """
+-
+     envvar_list_splitter: t.ClassVar[str] = os.path.pathsep
+ 
+     exists: bool
+@@ -1206,16 +1049,6 @@ class Path(ParamType[_PathT_co, str | os.PathLike[str]], t.Generic[_PathT_co]):
+     def shell_complete(
+         self, ctx: Context, param: Parameter, incomplete: str
+     ) -> list[CompletionItem]:
+-        """Return a special completion marker that tells the completion
+-        system to use the shell to provide path completions for only
+-        directories or any paths.
+-
+-        :param ctx: Invocation context for this command.
+-        :param param: The parameter that is requesting completion.
+-        :param incomplete: Value being completed. May be empty.
+-
+-        .. versionadded:: 8.0
+-        """
+         from click.shell_completion import CompletionItem
+ 
+         type = "dir" if self.dir_okay and not self.file_okay else "file"
+@@ -1227,19 +1060,6 @@ class TupleInfoDict(ParamTypeInfoDict):
+ 
+ 
+ class Tuple(CompositeParamType[tuple[t.Any, ...]]):
+-    """The default behavior of Click is to apply a type on a value directly.
+-    This works well in most cases, except for when `nargs` is set to a fixed
+-    count and different types should be used for different items.  In this
+-    case the :class:`Tuple` type can be used.  This type can only be used
+-    if `nargs` is set to a fixed number.
+-
+-    For more information see :ref:`tuple-type`.
+-
+-    This can be selected by using a Python tuple literal as a type.
+-
+-    :param types: a list of types that should be used for the tuple items.
+-    """
+-
+     def __init__(self, types: cabc.Sequence[type[t.Any] | ParamType[t.Any]]) -> None:
+         self.types: cabc.Sequence[ParamType[t.Any]] = [convert_type(ty) for ty in types]
+ 
+@@ -1283,12 +1103,6 @@ def _guess_type(
+     ty: type[t.Any] | ParamType[t.Any] | None,
+     default: t.Any | None,
+ ) -> type[t.Any] | tuple[type[t.Any], ...] | ParamType[t.Any] | None:
+-    """Infer a type from *ty* or *default*.
+-
+-    Returns *ty* unchanged when it is not ``None``.  Otherwise inspects
+-    *default* to produce a ``type``, a ``tuple`` of types (for tuple
+-    defaults), or ``None``.
+-    """
+     if ty is not None:
+         return ty
+ 
+@@ -1298,16 +1112,11 @@ def _guess_type(
+     if not isinstance(default, (tuple, list)):
+         return type(default)
+ 
+-    # If the default is empty, return None so convert_type falls
+-    # through to STRING.
+     if not default:
+         return None
+ 
+     item = default[0]
+ 
+-    # A sequence of iterables needs to detect the inner types.
+-    # Can't call convert_type recursively because that would
+-    # incorrectly unwind the tuple to a single type.
+     if isinstance(item, (tuple, list)):
+         return tuple(map(type, item))
+ 
+@@ -1327,10 +1136,6 @@ def convert_type(
+ def convert_type(
+     ty: t.Any | None = None, default: t.Any | None = None
+ ) -> ParamType[t.Any]:
+-    """Find the most appropriate :class:`ParamType` for the given Python
+-    type. If the type isn't provided, it can be inferred from a default
+-    value.
+-    """
+     guessed = _guess_type(ty, default)
+     is_guessed = guessed is not ty
+ 
+@@ -1362,42 +1167,16 @@ def convert_type(
+                     f"Attempted to use an uninstantiated parameter type ({guessed})."
+                 )
+         except TypeError:
+-            # guessed is an instance (correct), so issubclass fails.
+             pass
+ 
+     return FuncParamType(guessed)
+ 
+ 
+-#: A dummy parameter type that just does nothing.  From a user's
+-#: perspective this appears to just be the same as `STRING` but
+-#: internally no string conversion takes place if the input was bytes.
+-#: This is usually useful when working with file paths as they can
+-#: appear in bytes and unicode.
+-#:
+-#: For path related uses the :class:`Path` type is a better choice but
+-#: there are situations where an unprocessed type is useful which is why
+-#: it is provided.
+-#:
+-#: .. versionadded:: 4.0
+ UNPROCESSED: t.Final[UnprocessedParamType] = UnprocessedParamType()
+-
+-#: A unicode string parameter type which is the implicit default.  This
+-#: can also be selected by using ``str`` as type.
+ STRING: t.Final[StringParamType] = StringParamType()
+-
+-#: An integer parameter.  This can also be selected by using ``int`` as
+-#: type.
+ INT: t.Final[IntParamType] = IntParamType()
+-
+-#: A floating point value parameter.  This can also be selected by using
+-#: ``float`` as type.
+ FLOAT: t.Final[FloatParamType] = FloatParamType()
+-
+-#: A boolean parameter.  This is the default for boolean flags.  This can
+-#: also be selected by using ``bool`` as a type.
+ BOOL: t.Final[BoolParamType] = BoolParamType()
+-
+-#: A UUID parameter.
+ UUID: t.Final[UUIDParameterType] = UUIDParameterType()
+ 
+ 

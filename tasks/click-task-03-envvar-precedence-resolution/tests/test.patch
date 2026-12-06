@@ -1,0 +1,69 @@
+diff --git a/tests/test_envvar_precedence_extended.py b/tests/test_envvar_precedence_extended.py
+new file mode 100644
+index 0000000..ab4aad2
+--- /dev/null
++++ b/tests/test_envvar_precedence_extended.py
+@@ -0,0 +1,63 @@
++import os
++import pytest
++import click
++
++
++def test_envvar_fallback_chain_sequence(monkeypatch):
++    monkeypatch.delenv("PRIMARY_VAR", raising=False)
++    monkeypatch.setenv("SECONDARY_VAR", "fallback-val")
++
++    @click.command()
++    @click.option("--val", envvar=["PRIMARY_VAR", "SECONDARY_VAR"])
++    def cli(val):
++        click.echo(val)
++
++    result = click.testing.CliRunner().invoke(cli, [])
++    assert result.exit_code == 0
++    assert result.output.strip() == "fallback-val"
++
++
++def test_envvar_fallback_chain_empty_string_skipping(monkeypatch):
++    monkeypatch.setenv("PRIMARY_VAR", "")
++    monkeypatch.setenv("SECONDARY_VAR", "valid-fallback")
++
++    @click.command()
++    @click.option("--val", envvar=["PRIMARY_VAR", "SECONDARY_VAR"])
++    def cli(val):
++        click.echo(val)
++
++    result = click.testing.CliRunner().invoke(cli, [])
++    assert result.exit_code == 0
++    assert result.output.strip() == "valid-fallback"
++
++
++def test_parameter_source_tracking_environment(monkeypatch):
++    monkeypatch.setenv("MY_PORT", "8080")
++
++    @click.command()
++    @click.option("--port", envvar="MY_PORT")
++    @click.pass_context
++    def cli(ctx, port):
++        click.echo(f"port={port},source={ctx.get_parameter_source('port').name}")
++
++    result = click.testing.CliRunner().invoke(cli, [])
++    assert result.exit_code == 0
++    assert "port=8080,source=ENVIRONMENT" in result.output
++
++
++def test_hierarchical_auto_envvar_prefix(monkeypatch):
++    monkeypatch.setenv("ROOT_SUB_VAL", "hierarchical-success")
++
++    @click.group()
++    @click.option("--root-opt")
++    def root():
++        pass
++
++    @root.command()
++    @click.option("--val")
++    def sub(val):
++        click.echo(val)
++
++    result = click.testing.CliRunner().invoke(root, ["sub"], env={"ROOT_SUB_VAL": "hierarchical-success"}, auto_envvar_prefix="ROOT")
++    assert result.exit_code == 0
++    assert "hierarchical-success" in result.output

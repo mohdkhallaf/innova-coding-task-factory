@@ -1,0 +1,63 @@
+diff --git a/tests/test_feature_completion_filtering.py b/tests/test_feature_completion_filtering.py
+new file mode 100644
+index 0000000..897c6d3
+--- /dev/null
++++ b/tests/test_feature_completion_filtering.py
+@@ -0,0 +1,57 @@
++from __future__ import annotations
++
++import click
++from click.shell_completion import CompletionItem, ShellComplete
++
++
++class DummyComplete(ShellComplete):
++    name = "dummy"
++    source_template = "dummy"
++
++    def get_completion_args(self):
++        return [], ""
++
++    def format_completion(self, item):
++        return f"{item.type},{item.value}"
++
++
++def test_completion_item_metadata():
++    item = CompletionItem("foo", priority=10, match_case=False)
++    assert item.value == "foo"
++    assert item.priority == 10
++    assert item.match_case is False
++
++
++def test_filter_completions_sorting():
++    @click.command()
++    def cli():
++        pass
++
++    comp = DummyComplete(cli, {}, "cli", "COMP_VAR")
++    items = [
++        CompletionItem("apple", priority=0),
++        CompletionItem("banana", priority=5),
++        CompletionItem("apricot", priority=10),
++    ]
++
++    filtered = comp.filter_completions(items, "ap")
++    # Should keep apple and apricot (both start with "ap"), sorted by priority descending
++    assert [i.value for i in filtered] == ["apricot", "apple"]
++
++
++def test_filter_completions_case_sensitivity():
++    @click.command()
++    def cli():
++        pass
++
++    comp = DummyComplete(cli, {}, "cli", "COMP_VAR")
++    items = [
++        CompletionItem("Apple", match_case=True),
++        CompletionItem("apple", match_case=False),
++        CompletionItem("Banana", match_case=True),
++    ]
++
++    # Incomplete "a" with case-sensitive "Apple" should match "apple" (default match_case=True) or "Apple" depending on startswith.
++    # Actually, "Apple" starts with "a" -> False (case-sensitive). "apple" with match_case=False -> True.
++    filtered = comp.filter_completions(items, "a")
++    assert [i.value for i in filtered] == ["apple"]

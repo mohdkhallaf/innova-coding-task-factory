@@ -1,0 +1,6 @@
+[
+  "tests/test_envvar_precedence_extended.py::test_envvar_fallback_chain_sequence",
+  "tests/test_envvar_precedence_extended.py::test_envvar_fallback_chain_empty_string_skipping",
+  "tests/test_envvar_precedence_extended.py::test_parameter_source_tracking_environment",
+  "tests/test_envvar_precedence_extended.py::test_hierarchical_auto_envvar_prefix"
+]

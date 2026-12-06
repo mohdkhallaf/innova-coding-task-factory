@@ -1,0 +1,70 @@
+diff --git a/tests/test_feature_paramtype_pipe.py b/tests/test_feature_paramtype_pipe.py
+new file mode 100644
+index 0000000..f222de3
+--- /dev/null
++++ b/tests/test_feature_paramtype_pipe.py
+@@ -0,0 +1,64 @@
++import pytest
++import click
++from click.types import INT, STRING, validator, transformer, ComposedParamType
++
++
++def test_param_type_pipe_transformer():
++    # Test piping a type with a transformer function (e.g. string stripping and upper casing)
++    t_type = STRING | str.strip | str.upper
++    assert isinstance(t_type, ComposedParamType)
++    
++    res = t_type.convert("  hello world  ", None, None)
++    assert res == "HELLO WORLD"
++
++
++def test_param_type_pipe_validator():
++    # Test piping a type with a custom validator condition
++    even_int = INT | validator(lambda x: x % 2 == 0, message="Must be an even integer.")
++    
++    assert even_int.convert("4", None, None) == 4
++    
++    with pytest.raises(click.BadParameter) as exc_info:
++        even_int.convert("5", None, None)
++    assert "Must be an even integer." in str(exc_info.value)
++
++
++def test_param_type_pipe_chaining():
++    # Combine type conversion, transformer, and multiple validators
++    complex_type = (
++        INT
++        | (lambda x: x * 10)
++        | validator(lambda x: x <= 100, message="Too large")
++        | validator(lambda x: x >= 20, message="Too small")
++    )
++
++    assert complex_type.convert("5", None, None) == 50
++
++    with pytest.raises(click.BadParameter) as exc_info:
++        complex_type.convert("1", None, None)
++    assert "Too small" in str(exc_info.value)
++
++    with pytest.raises(click.BadParameter) as exc_info:
++        complex_type.convert("15", None, None)
++    assert "Too large" in str(exc_info.value)
++
++
++def test_explicit_transformer_helper():
++    upper_type = STRING | transformer(lambda s: s.title())
++    assert upper_type.convert("click framework", None, None) == "Click Framework"
++
++
++def test_click_command_integration():
++    @click.command()
++    @click.option("--score", type=INT | validator(lambda x: 0 <= x <= 100, message="Score must be between 0 and 100."))
++    def cli(score):
++        click.echo(f"Score: {score}")
++
++    runner = click.CliRunner()
++    result = runner.invoke(cli, ["--score", "42"])
++    assert result.exit_code == 0
++    assert "Score: 42" in result.output
++
++    result_err = runner.invoke(cli, ["--score", "150"])
++    assert result_err.exit_code != 0
++    assert "Score must be between 0 and 100." in result_err.output

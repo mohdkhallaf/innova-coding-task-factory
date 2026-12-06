@@ -1,0 +1,87 @@
+diff --git a/tests/test_feature_lifecycle_hooks.py b/tests/test_feature_lifecycle_hooks.py
+new file mode 100644
+index 0000000..6c13d1a
+--- /dev/null
++++ b/tests/test_feature_lifecycle_hooks.py
+@@ -0,0 +1,81 @@
++from __future__ import annotations
++
++import click
++from click.testing import CliRunner
++
++
++def test_before_and_after_invocation_hooks():
++    execution_log = []
++
++    @click.group()
++    @click.pass_context
++    def cli(ctx):
++        execution_log.append("group_callback")
++        return "base"
++
++    @cli.before_invocation
++    def pre_hook(ctx):
++        execution_log.append("before_hook")
++
++    @cli.after_invocation
++    def post_hook(result, ctx):
++        execution_log.append(f"after_hook_{result}")
++        return f"modified_{result}"
++
++    @cli.command()
++    def sub():
++        execution_log.append("sub_command")
++        return "sub_val"
++
++    runner = CliRunner()
++    result = runner.invoke(cli, ["sub"])
++    assert result.exit_code == 0
++    assert execution_log == [
++        "group_callback",
++        "before_hook",
++        "sub_command",
++        "after_hook_sub_val",
++    ]
++
++
++def test_state_propagation_across_nested_groups():
++    @click.group(propagate_state=True)
++    @click.option("--env", default="production")
++    @click.pass_context
++    def cli(ctx, env):
++        ctx.ensure_object(dict)["env"] = env
++        ctx.meta["app_name"] = "MyApp"
++
++    @cli.group()
++    @click.pass_context
++    def subgroup(ctx):
++        pass
++
++    @subgroup.command()
++    @click.pass_context
++    def check(ctx):
++        click.echo(f"env={ctx.obj['env']}, meta={ctx.meta['app_name']}")
++
++    runner = CliRunner()
++    result = runner.invoke(cli, ["--env", "staging", "subgroup", "check"])
++    assert result.exit_code == 0
++    assert "env=staging, meta=MyApp" in result.output
++
++
++def test_hook_exception_halt():
++    @click.group()
++    def cli():
++        pass
++
++    @cli.before_invocation
++    def fail_hook(ctx):
++        raise click.UsageError("Pre-invocation failed intentionally")
++
++    @cli.command()
++    def sub():
++        raise RuntimeError("Should not be reached")
++
++    runner = CliRunner()
++    result = runner.invoke(cli, ["sub"])
++    assert result.exit_code != 0
++    assert "Pre-invocation failed intentionally" in result.output

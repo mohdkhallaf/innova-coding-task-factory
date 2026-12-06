@@ -1,0 +1,5 @@
+[
+  "tests/test_feature_lifecycle_hooks.py::test_before_and_after_invocation_hooks",
+  "tests/test_feature_lifecycle_hooks.py::test_state_propagation_across_nested_groups",
+  "tests/test_feature_lifecycle_hooks.py::test_hook_exception_halt"
+]
